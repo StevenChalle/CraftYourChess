@@ -31,7 +31,7 @@ import { clocksAt, type ReviewGame } from '@/features/review/games'
 import { useAnalysisSession } from '@/features/review/sessionContext'
 import { trackedReview, useTracker, type TrackedAnalysis } from '@/features/review/tracker'
 import { useCachedReviews } from '@/features/review/useCachedReviews'
-import { SIDE_BY_SIDE, useBoardSize } from '@/features/training/useBoardSize'
+import { SIDE_BY_SIDE, TOP_MARGIN, useBoardSize } from '@/features/training/useBoardSize'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { detectDevice } from '@/lib/device'
 import { formatClock, formatNumber } from '@/lib/format'
@@ -52,6 +52,11 @@ const PANEL = 352
 const BESIDE = PANEL + 24 + EVAL_BAR
 /** The side panel never gets shorter than this, the moves needing room */
 const MIN_PANEL_HEIGHT = 520
+/** How long the board is kept at the top of the window on arrival, as the page above loads */
+const ALIGN_MS = 2000
+const ALIGN_EVERY_MS = 50
+/** Above the board on a phone, once scrolled to it */
+const PHONE_TOP_MARGIN = 8
 /** The chart under the board, lower than in the results */
 const CHART_HEIGHT = 120
 /** Keys that move through the game */
@@ -194,14 +199,50 @@ export function StudyView({
     return () => clearTimeout(timer)
   }, [navigate, usernames, ref, shownPly])
 
-  // On a phone, the board at the top of the screen on arrival, as in training.
+  // On arrival, the page goes down to the board, at the top of the window (the header and the back
+  // link above). On a computer, the board and the chart under it fill the window (useBoardSize):
+  // once the board has its size. On a phone, as in training.
   const phoneBoardRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!wide) phoneBoardRef.current?.scrollIntoView({ block: 'start' })
-  }, [wide])
-
   const layoutRef = useRef<HTMLDivElement>(null)
-  const boardSize = useBoardSize(layoutRef, BESIDE)
+  const chartsRef = useRef<HTMLDivElement>(null)
+  const boardSize = useBoardSize(layoutRef, BESIDE, chartsRef)
+  const arrived = useRef(false)
+  const stopAligning = useRef<() => void>(undefined)
+  useEffect(() => {
+    if (arrived.current || (wide && boardSize === undefined)) return
+    arrived.current = true
+    const align = () => {
+      const target = wide ? layoutRef.current : phoneBoardRef.current
+      const top = target?.getBoundingClientRect().top
+      const margin = wide ? TOP_MARGIN : PHONE_TOP_MARGIN
+      if (top !== undefined && Math.abs(top - margin) > 1) {
+        window.scrollTo({ top: window.scrollY + top - margin })
+      }
+    }
+    // What loads above meanwhile (the header's accounts, buttons) moves the board, the page may not
+    // be tall enough yet, and the router may restore an older scroll: aligned again every few
+    // milliseconds for a moment, unless the player scrolls first.
+    align()
+    const timer = setInterval(align, ALIGN_EVERY_MS)
+    const end = setTimeout(() => stop(), ALIGN_MS)
+    const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
+    const stop = () => {
+      clearInterval(timer)
+      clearTimeout(end)
+      for (const event of events) window.removeEventListener(event, stop)
+    }
+    for (const event of events) window.addEventListener(event, stop, { passive: true })
+    stopAligning.current = stop
+  }, [wide, boardSize])
+  useEffect(
+    () => () => {
+      stopAligning.current?.()
+      // Mounted again (React's strict mode does it at once): aligned again.
+      arrived.current = false
+    },
+    [],
+  )
+
   const variation = variationStart(state.tree, state.current)
   const mistakes = review?.mistakes.length ?? 0
   // Both clocks at the game's move on screen (a variation's: where it leaves the game, dimmed).
@@ -338,9 +379,7 @@ export function StudyView({
     return (
       <div className="space-y-3">
         {back}
-        <div ref={phoneBoardRef} className="scroll-mt-2">
-          {board}
-        </div>
+        <div ref={phoneBoardRef}>{board}</div>
         {controls}
         {action}
         {/* No room for the engine's panel on arrival: the evaluation and the switch at least */}
@@ -401,6 +440,7 @@ export function StudyView({
         </aside>
       </div>
       <div
+        ref={chartsRef}
         className="mx-auto"
         style={{ width: boardSize ? boardSize + EVAL_BAR + 24 + PANEL : undefined }}
       >

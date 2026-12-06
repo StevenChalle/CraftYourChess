@@ -51,3 +51,5 @@ Une page pour étudier une partie en détail sans quitter l'app : l'échiquier e
 
 - Enregistrer les variantes (par partie, dans le navigateur).
 - Choix de la pièce à la promotion, menu sur un coup (supprimer, promouvoir une variante).
+
+**Arrivée sur la page** : elle descend jusqu'à l'échiquier (l'en-tête et le lien de retour au-dessus). Sur ordinateur, l'échiquier est dimensionné pour que le graphique d'évaluation tienne aussi dans la fenêtre, dessous (`useBoardSize` avec `below`) ; sur une fenêtre de moins d'environ 770 px de haut, le panneau garde sa hauteur minimale (520 px) et le graphique peut dépasser. L'alignement est repris pendant 2 s (ce qui charge au-dessus, la restauration du défilement du routeur), sauf si l'utilisateur fait défiler, clique ou tape une touche entre-temps.
