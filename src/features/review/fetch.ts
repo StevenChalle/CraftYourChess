@@ -65,9 +65,27 @@ const API_FETCHERS: GameFetchers = {
 }
 
 /** The background analysis's downloads: not the player's, so they never pause it (lib/activity.ts). */
+/**
+ * The background's Lichess requests, at least this far apart: a quick burst of them (several
+ * favorites, several perfs each) gets a 429 even one at a time.
+ */
+export const BACKGROUND_LICHESS_GAP_MS = 1000
+let lastBackgroundLichess = 0
+
+async function spacedLichess<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const wait = lastBackgroundLichess + BACKGROUND_LICHESS_GAP_MS - Date.now()
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+  signal?.throwIfAborted()
+  try {
+    return await task()
+  } finally {
+    lastBackgroundLichess = Date.now()
+  }
+}
+
 export const BACKGROUND_FETCHERS: GameFetchers = {
   lichessExport: (username, options, signal, onGame) =>
-    exportStandardGames(username, options, signal, onGame, true),
+    spacedLichess(() => exportStandardGames(username, options, signal, onGame, true), signal),
   chessComArchives: (username, signal) => fetchArchives(username, signal, true),
   chessComMonth: (url, signal) => fetchArchiveGames(url, signal, true),
 }

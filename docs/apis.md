@@ -29,7 +29,7 @@
 
 **Export paginé** (historique) : `max=30&moves=false&until=<ms>`, où `until` est une borne sur la date de **début** (`createdAt`) ; la page suivante part de `min(createdAt) − 1`. Sans `perfType`, l'export comprend toutes les variantes et les parties amicales. Chaque joueur a `rating` (avant la partie) et `ratingDiff` (parties classées).
 
-**Débit** : environ 20 parties/s sans token. **Une seule requête à la fois.** En cas de 429, attendre 60 s avant de réessayer.
+**Débit** : environ 20 parties/s sans token. **Une seule requête à la fois.** En cas de 429, attendre 60 s avant de réessayer. Ce 429 n'a pas les en-têtes CORS : dans le navigateur, `fetch` échoue sans statut (« Failed to fetch »). `fetchOk` en fait une `ApiError` de statut 0, que `mayBeRateLimited` traite comme une limite pour Lichess.
 
 **Synchro** : un import complet au départ, puis `since = createdAt de la dernière partie + 1`.
 

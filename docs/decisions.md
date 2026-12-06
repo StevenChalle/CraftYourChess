@@ -911,3 +911,12 @@ Les onglets du profil (Aperçu, Analyse, Résultats, un par entraînement) étai
 - **Y revenir** : un bouton secondaire « Reprendre l'entraînement 2/3 » dans l'en-tête du joueur, hors de sa page (« Entraînement 2/3 » sur téléphone, à côté d'« Analyse avancée » qui reste le bouton principal). L'étude ouverte depuis l'entraînement a pour lien « ← Retour à l'entraînement » (retour en arrière du navigateur). On retrouve la même position, les mêmes résultats ; seuls les essais sur la position en cours sont perdus, comme après un rechargement.
 - **Les confirmations changent de moment** : plus rien n'est demandé en quittant la page. Lancer un autre entraînement alors que des positions ont été jouées dans celui gardé demande « Remplacer l'entraînement en cours ? » ; « Fermer l'entraînement », discret sur sa page, demande aussi confirmation dans ce cas.
 - Un profil n'efface plus l'analyse ou l'entraînement gardés d'un autre profil (ouvert dans un autre onglet) en fermant les siens.
+
+## 2026-12-06 : la limite de Lichess, invisible dans le navigateur, ne prive plus un favori de ses parties
+
+Constaté en production : un favori avec 185 parties Lichess et 3 sur Chess.com n'en suivait que 3, sans approfondissement. Le travail de fond enchaîne les requêtes Lichess (plusieurs favoris, plusieurs cadences chacun). Après une rafale, Lichess répond 429, mais sans en-têtes CORS : le navigateur ne voit qu'un « Failed to fetch ». L'app ne le reconnaissait pas comme une limite : la passe se terminait avec les seules parties Chess.com, ne recommençait que 15 s ou 10 min plus tard, et retombait sur la même limite. Une partie manquante bloquait aussi l'approfondissement de tous les favoris.
+
+- `fetchOk` fait d'une requête sans réponse une `ApiError` de statut 0. Pour Lichess, `mayBeRateLimited` la traite comme un 429 : le travail de fond attend 60 s ; le graphique de l'Elo ne se rafraîchit pas et TanStack Query ne réessaie pas tout de suite.
+- Les requêtes Lichess du travail de fond sont espacées d'au moins 1 s.
+- Un favori dont les parties n'ont pas toutes été récupérées n'est pas approfondi dans la passe, mais les autres le sont. Une passe limitée par Lichess n'approfondit rien : elle s'arrête après l'analyse, pour que la suivante vienne une minute plus tard.
+- Le nombre de parties suivies reste celui du réglage (500 sur ordinateur, 50 sur téléphone par défaut), les plus récentes toutes plateformes confondues.

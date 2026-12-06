@@ -131,7 +131,7 @@ export function RatingHistory({
     account: { source: account?.source ?? 'chesscom', username: account?.username ?? '' },
     lastPlayedAt: games?.[0]?.playedAt.getTime(),
     updatedAt: Math.max(query.dataUpdatedAt, query.errorUpdatedAt),
-    rateLimited: query.error instanceof ApiError && query.error.isRateLimited,
+    rateLimited: query.error instanceof ApiError && query.error.mayBeRateLimited,
     refetch: useCallback(() => void refetch({ cancelRefetch: false }), [refetch]),
   })
   if (!account) return null

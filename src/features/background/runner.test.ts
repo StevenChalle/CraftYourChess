@@ -360,6 +360,74 @@ describe('runCycle', () => {
     expect(deepen).not.toHaveBeenCalled()
   })
 
+  it("deepens the other favorites' games when one favorite's could not all be fetched", async () => {
+    const find = vi.fn<BackgroundDeps['find']>(async (accounts) =>
+      accounts[0]!.username === 'alice'
+        ? { games: [game('a1')], failures: [] }
+        : {
+            games: [game('b1')],
+            failures: [
+              { source: 'chesscom' as const, error: new ApiError('chesscom', 500, 'Down') },
+            ],
+          },
+    )
+    const deepen = vi.fn<BackgroundDeps['deepen']>(async () => {})
+    const cycle = runCycle(
+      {
+        players: [
+          { ...alice, deep: true },
+          { ...alice, lichess: 'bob', deep: true },
+        ],
+      },
+      deps({
+        find,
+        deepen,
+        toDeepen: async (all) => new Set(all.map((g) => movesHash(g.sanMoves))),
+      }),
+      new AbortController().signal,
+      () => {},
+    )
+    await vi.runAllTimersAsync()
+    expect(await cycle).toMatchObject({ rateLimited: false })
+    expect(deepen.mock.calls.flatMap(([batch]) => batch.map((g) => g.id))).toEqual(['a1'])
+  })
+
+  it('takes Lichess unreachable for its limit: the pass ends after the analysis, retried soon', async () => {
+    const find = vi.fn<BackgroundDeps['find']>(async (accounts) =>
+      accounts[0]!.username === 'alice'
+        ? { games: [game('a1')], failures: [] }
+        : {
+            games: [game('b1')],
+            failures: [
+              { source: 'lichess' as const, error: new ApiError('lichess', 0, 'Unreachable') },
+            ],
+          },
+    )
+    const deepen = vi.fn<BackgroundDeps['deepen']>(async () => {})
+    const analyze = vi.fn<BackgroundDeps['analyze']>(async () => {})
+    const cycle = runCycle(
+      {
+        players: [
+          { ...alice, deep: true },
+          { ...alice, lichess: 'bob', deep: true },
+        ],
+      },
+      deps({
+        find,
+        deepen,
+        analyze,
+        analysed: async () => new Set(),
+        toDeepen: async (all) => new Set(all.map((g) => movesHash(g.sanMoves))),
+      }),
+      new AbortController().signal,
+      () => {},
+    )
+    await vi.runAllTimersAsync()
+    expect(await cycle).toMatchObject({ rateLimited: true })
+    expect(analyze.mock.calls.flatMap(([batch]) => batch.map((g) => g.id))).toEqual(['a1', 'b1'])
+    expect(deepen).not.toHaveBeenCalled()
+  })
+
   it('says when Lichess limits the requests', async () => {
     const find = async () => ({
       games: [],
