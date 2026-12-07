@@ -36,6 +36,19 @@ const PREVIEW_SIZE = 240
 const PREVIEW_DETAILS = 176
 /** The preview's whole width: details, gap, board, padding and border */
 const PREVIEW_WIDTH = PREVIEW_DETAILS + 12 + PREVIEW_SIZE + 16 + 2
+/** The wheel's travel for one move, as on the review page's board */
+const WHEEL_STEP = 100
+/** How far the mouse goes, after a step by the wheel or a key, before it takes the move back (px) */
+const POINTER_SLACK = 8
+/** Keys that move through the game, as on the review page */
+const KEYS: Record<string, 'back' | 'forward' | 'start' | 'end'> = {
+  ArrowLeft: 'back',
+  ArrowRight: 'forward',
+  ArrowUp: 'start',
+  Home: 'start',
+  ArrowDown: 'end',
+  End: 'end',
+}
 
 /** What the chart says about the move leading to position `index` (index ≥ 1). */
 function moveInfo(game: ReviewedGame, index: number) {
@@ -62,7 +75,8 @@ function moveInfo(game: ReviewedGame, index: number) {
  * sinks in dark, on a winning-chances scale (a +8 does not crush the rest). The player's errors are
  * red points, the opponent's hollow rings; phases are thin vertical lines. Hovering anywhere shows
  * the nearest move (its evaluation, the change for whoever played it, the board after it);
- * clicking freezes it, with a button to the game's review page. On a phone, a tap freezes the nearest move and the
+ * clicking freezes it, with a button to the game's review page. Over the chart, or with a move
+ * frozen, the wheel and the arrow keys go through the moves, as on the review page. On a phone, a tap freezes the nearest move and the
  * details show under the chart; a finger can slide along it.
  */
 export function EvalChart({
@@ -101,6 +115,12 @@ export function EvalChart({
   const [hovered, setHovered] = useState<number | undefined>(undefined)
   const [pinned, setPinned] = useState<number | undefined>(undefined)
   const touching = useRef(false)
+  const svgRef = useRef<SVGSVGElement>(null)
+  /** The mouse over the chart, and where it was across it (clientX) */
+  const over = useRef(false)
+  const pointerX = useRef(0)
+  /** Where the mouse was at the last step by the wheel or a key: it keeps that move until it moves on */
+  const steppedAt = useRef<number | undefined>(undefined)
   const active = onSelect ? (hovered ?? selected) : (pinned ?? hovered)
   const previewing = onSelect !== undefined && hovered !== undefined
   const preview = useMemo(
@@ -127,6 +147,68 @@ export function EvalChart({
   }, [pinned])
 
   const count = game.positions.length
+  /** One move further or back, or to the first or last one, from the move shown (the details') */
+  const step = (direction: 'back' | 'forward' | 'start' | 'end') => {
+    const last = count - 1
+    const from = pinned ?? hovered
+    const next =
+      direction === 'start'
+        ? 1
+        : direction === 'end'
+          ? last
+          : from === undefined
+            ? direction === 'forward'
+              ? 1
+              : last
+            : Math.min(Math.max(from + (direction === 'forward' ? 1 : -1), 1), last)
+    steppedAt.current = pointerX.current
+    if (pinned !== undefined) setPinned(next)
+    else setHovered(next)
+  }
+  const stepRef = useRef(step)
+  useEffect(() => {
+    stepRef.current = step
+  })
+  const stepping = !onSelect && count >= 2
+  const pinnedRef = useRef(pinned)
+  useEffect(() => {
+    pinnedRef.current = pinned
+  })
+
+  // The wheel over the chart goes through the moves, not the page (a listener that may prevent
+  // scrolling). The review page's chart leaves it to its board.
+  useEffect(() => {
+    const element = svgRef.current
+    if (!element || !stepping) return
+    let pending = 0
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      pending += event.deltaY
+      while (Math.abs(pending) >= WHEEL_STEP) {
+        stepRef.current(pending > 0 ? 'forward' : 'back')
+        pending -= Math.sign(pending) * WHEEL_STEP
+      }
+    }
+    element.addEventListener('wheel', onWheel, { passive: false })
+    return () => element.removeEventListener('wheel', onWheel)
+  }, [stepping])
+
+  // The arrows (and Home / End), with the mouse over the chart or a move frozen; not while typing.
+  useEffect(() => {
+    if (!stepping) return
+    const onKey = (event: KeyboardEvent) => {
+      const direction = KEYS[event.key]
+      if (!direction || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (!over.current && pinnedRef.current === undefined) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      event.preventDefault()
+      stepRef.current(direction)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [stepping])
+
   const phases = useMemo(() => gamePhases(game.positions), [game.positions])
   const x = (index: number) => PAD_X + (index * (width - 2 * PAD_X)) / Math.max(count - 1, 1)
   const mid = height / 2
@@ -156,9 +238,20 @@ export function EvalChart({
               role="img"
               aria-label={m.eval_chart_label()}
               className="block cursor-crosshair touch-pan-y rounded-md border border-border bg-field select-none"
+              ref={svgRef}
+              onPointerEnter={(event) => {
+                if (event.pointerType === 'mouse') over.current = true
+              }}
               onPointerMove={(event) => {
-                if (event.pointerType === 'mouse') setHovered(nearest(event))
-                else if (touching.current) (onSelect ?? setPinned)(nearest(event))
+                if (event.pointerType === 'mouse') {
+                  over.current = true
+                  pointerX.current = event.clientX
+                  // After a step, the move stays until the mouse really goes elsewhere.
+                  const at = steppedAt.current
+                  if (at !== undefined && Math.abs(event.clientX - at) < POINTER_SLACK) return
+                  steppedAt.current = undefined
+                  setHovered(nearest(event))
+                } else if (touching.current) (onSelect ?? setPinned)(nearest(event))
               }}
               onPointerDown={(event) => {
                 if (event.pointerType === 'mouse') return
@@ -167,7 +260,12 @@ export function EvalChart({
               }}
               onPointerUp={() => (touching.current = false)}
               onPointerCancel={() => (touching.current = false)}
-              onPointerLeave={(event) => event.pointerType === 'mouse' && setHovered(undefined)}
+              onPointerLeave={(event) => {
+                if (event.pointerType !== 'mouse') return
+                over.current = false
+                steppedAt.current = undefined
+                setHovered(undefined)
+              }}
               onClick={(event) => {
                 if ((event.nativeEvent as globalThis.PointerEvent).pointerType !== 'mouse') return
                 const index = nearest(event as unknown as PointerEvent<SVGSVGElement>)
