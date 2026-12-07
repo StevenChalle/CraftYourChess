@@ -39,7 +39,7 @@ const PREVIEW_WIDTH = PREVIEW_DETAILS + 12 + PREVIEW_SIZE + 16 + 2
 /** The wheel's travel for one move, as on the review page's board */
 const WHEEL_STEP = 100
 /** How far the mouse goes, after a step by the wheel or a key, before it takes the move back (px) */
-const POINTER_SLACK = 8
+const POINTER_SLACK = 24
 /** Keys that move through the game, as on the review page */
 const KEYS: Record<string, 'back' | 'forward' | 'start' | 'end'> = {
   ArrowLeft: 'back',
@@ -149,9 +149,18 @@ export function EvalChart({
 
   const count = game.positions.length
   /** One move further or back, or to the first or last one, from the move shown (the details') */
+  /**
+   * The frozen and hovered moves as of the last step, ahead of the render: wheel notches in a row
+   * each go one move further.
+   */
+  const moves = useRef({ pinned, hovered })
+  useEffect(() => {
+    moves.current = { pinned, hovered }
+  })
   const step = (direction: 'back' | 'forward' | 'start' | 'end') => {
     const last = count - 1
-    const from = pinned ?? hovered
+    const current = moves.current
+    const from = current.pinned ?? current.hovered
     const next =
       direction === 'start'
         ? 1
@@ -163,18 +172,19 @@ export function EvalChart({
               : last
             : Math.min(Math.max(from + (direction === 'forward' ? 1 : -1), 1), last)
     steppedAt.current = pointerX.current
-    if (pinned !== undefined) setPinned(next)
-    else setHovered(next)
+    if (current.pinned !== undefined) {
+      moves.current = { ...current, pinned: next }
+      setPinned(next)
+    } else {
+      moves.current = { ...current, hovered: next }
+      setHovered(next)
+    }
   }
   const stepRef = useRef(step)
   useEffect(() => {
     stepRef.current = step
   })
   const stepping = !onSelect && count >= 2
-  const pinnedRef = useRef(pinned)
-  useEffect(() => {
-    pinnedRef.current = pinned
-  })
 
   // The wheel over the chart goes through the moves, not the page (a listener that may prevent
   // scrolling). The review page's chart leaves it to its board.
@@ -200,7 +210,7 @@ export function EvalChart({
     const onKey = (event: KeyboardEvent) => {
       const direction = KEYS[event.key]
       if (!direction || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      if (!over.current && pinnedRef.current === undefined) return
+      if (!over.current && moves.current.pinned === undefined) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
       event.preventDefault()
@@ -271,10 +281,12 @@ export function EvalChart({
                 if ((event.nativeEvent as globalThis.PointerEvent).pointerType !== 'mouse') return
                 const pointed = nearest(event as unknown as PointerEvent<SVGSVGElement>)
                 if (onSelect) return onSelect(pointed)
-                // After a step by the wheel or a key, the move shown, not the one under the mouse.
-                const index =
-                  steppedAt.current !== undefined ? (pinned ?? hovered ?? pointed) : pointed
-                setPinned((current) => (current === index ? undefined : index))
+                // After a step by the wheel or a key, the move shown is frozen (again), never let go
+                // of: not the one under the mouse. Otherwise the move under the mouse, a second
+                // click letting go of it.
+                if (steppedAt.current !== undefined)
+                  setPinned(moves.current.pinned ?? moves.current.hovered ?? pointed)
+                else setPinned((current) => (current === pointed ? undefined : pointed))
               }}
             >
               {width > 0 && (
