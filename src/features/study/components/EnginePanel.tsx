@@ -55,34 +55,36 @@ export function EnginePanel({
   const listRef = useRef<HTMLOListElement>(null)
   /** The line under the mouse, whose moves the wheel and the arrows go through */
   const overLine = useRef<number | undefined>(undefined)
+  /** The mouse over the lines, and where it was at the last step by the wheel or a key */
+  const pointer = useRef({ x: 0, y: 0 })
+  const steppedAt = useRef<{ x: number; y: number } | undefined>(undefined)
   /** The preview as of the last step, ahead of the render: quick wheel notches each count */
   const previewRef = useRef(preview)
   useEffect(() => {
     previewRef.current = preview
   })
 
-  /** The preview of a line's move, under its line, below the move when it can */
+  /** The preview of a line's move, under its line, on the list's right: it does not move about */
   const showPreview = (line: number, at: number) => {
     const move = shown[line]?.moves[at]
     const list = listRef.current
     const button = list?.querySelector<HTMLElement>(`[data-move="${line}-${at}"]`)
     const row = button?.closest('li')
     if (!move || !list || !button || !row) return
-    // A move cut off at the end of its line: the line scrolls to it.
-    const moves = button.parentElement?.parentElement
+    // A move cut off at the end of its line: the line scrolls to it, with room for what follows.
+    const moves = button.closest<HTMLElement>('[data-moves]')
     if (moves) {
       const box = moves.getBoundingClientRect()
       const at = button.getBoundingClientRect()
-      if (at.right > box.right) moves.scrollLeft += at.right - box.right + 4
-      else if (at.left < box.left) moves.scrollLeft -= box.left - at.left + 4
+      if (at.right > box.right - SCROLL_ROOM) moves.scrollLeft += at.right - box.right + SCROLL_ROOM
+      else if (at.left < box.left) moves.scrollLeft -= box.left - at.left + SCROLL_ROOM
     }
     const frame = list.getBoundingClientRect()
-    const left = button.getBoundingClientRect().left - frame.left
     const next = {
       fen: move.fen,
       uci: move.uci,
       top: row.getBoundingClientRect().bottom - frame.top + 4,
-      left: Math.max(0, Math.min(left, frame.width - PREVIEW_SIZE)),
+      left: Math.max(0, frame.width - PREVIEW_SIZE),
       line,
       at,
     }
@@ -101,6 +103,7 @@ export function EnginePanel({
     const current = previewRef.current
     const from = current?.line === line ? current.at : undefined
     showPreview(line, stepIndex(from, direction, 0, count - 1))
+    steppedAt.current = pointer.current
     return true
   }
   const stepRef = useRef(step)
@@ -172,10 +175,14 @@ export function EnginePanel({
               ref={listRef}
               className="space-y-1 text-sm"
               onMouseEnter={() => lines.length > 0 && setHeld({ fen: node.fen, lines })}
+              onPointerMove={(event) => {
+                pointer.current = { x: event.clientX, y: event.clientY }
+              }}
               onMouseLeave={() => {
                 setHeld(undefined)
                 hidePreview()
                 overLine.current = undefined
+                steppedAt.current = undefined
                 // The lines scrolled to a move come back to their start.
                 for (const moves of listRef.current?.querySelectorAll('[data-moves]') ?? []) {
                   moves.scrollLeft = 0
@@ -210,7 +217,11 @@ export function EnginePanel({
                         </span>
                         <span
                           data-moves
-                          className="min-w-0 truncate text-xs"
+                          // No ellipsis on a line scrolled to its move: it would hide the moves
+                          className={cn(
+                            'min-w-0 overflow-hidden text-xs whitespace-nowrap',
+                            preview?.line !== index && 'text-ellipsis',
+                          )}
                           title={lineText(node, line)}
                         >
                           {line.moves.map((move, at) => {
@@ -225,9 +236,20 @@ export function EnginePanel({
                                   data-move={`${index}-${at}`}
                                   onClick={() => play(line, at)}
                                   // A mouse only: on a touch screen, the tap plays the move.
-                                  onPointerEnter={(event) =>
-                                    event.pointerType === 'mouse' && showPreview(index, at)
-                                  }
+                                  onPointerEnter={(event) => {
+                                    if (event.pointerType !== 'mouse') return
+                                    // A line scrolled under a still mouse: not a move it chose.
+                                    const still = steppedAt.current
+                                    if (
+                                      still &&
+                                      Math.hypot(event.clientX - still.x, event.clientY - still.y) <
+                                        POINTER_SLACK
+                                    ) {
+                                      return
+                                    }
+                                    steppedAt.current = undefined
+                                    showPreview(index, at)
+                                  }}
                                   className={cn(
                                     'rounded-sm px-px text-text-strong',
                                     preview?.line === index &&
@@ -344,6 +366,10 @@ export function EngineSwitch({ on, onToggle }: { on: boolean; onToggle: (on: boo
 
 /** The preview's width, in pixels */
 const PREVIEW_SIZE = 200
+/** Room kept after a move a line scrolls to, for the next one to show (px) */
+const SCROLL_ROOM = 24
+/** How far the mouse goes, after a step by the wheel or a key, before a move under it shows (px) */
+const POINTER_SLACK = 8
 
 type Preview = {
   fen: string
