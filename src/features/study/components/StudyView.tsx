@@ -44,6 +44,7 @@ import { useLiveAnalysis } from '../useLiveAnalysis'
 import { EngineHeader, EnginePanel } from './EnginePanel'
 import { GameInfo } from './GameInfo'
 import { MoveList } from './MoveList'
+import { MOVE_KEYS, typing } from '../keys'
 import { TimeChart } from './TimeChart'
 import { EVAL_BAR, StudyBoard } from './StudyBoard'
 
@@ -59,15 +60,6 @@ const ALIGN_EVERY_MS = 50
 const PHONE_TOP_MARGIN = 8
 /** The chart under the board, lower than in the results */
 const CHART_HEIGHT = 120
-/** Keys that move through the game */
-const KEYS: Record<string, 'back' | 'forward' | 'start' | 'end'> = {
-  ArrowLeft: 'back',
-  ArrowRight: 'forward',
-  ArrowUp: 'start',
-  Home: 'start',
-  ArrowDown: 'end',
-  End: 'end',
-}
 
 /** The game's analysis or deepening under way (tracker.ts), whoever runs it */
 type Work = TrackedAnalysis
@@ -163,10 +155,10 @@ export function StudyView({
   // F flips the board; not while typing.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (typing(event)) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
       if (event.altKey || event.ctrlKey || event.metaKey) return
-      const direction = KEYS[event.key]
+      const direction = MOVE_KEYS[event.key]
       if (direction) {
         event.preventDefault()
         step(direction)

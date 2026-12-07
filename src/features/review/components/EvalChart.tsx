@@ -14,6 +14,7 @@ import { Board } from '@/components/board/Board'
 import { SideSquare } from '@/features/games/components/GamesTable'
 import { RESULTS } from '@/features/games/results'
 import { ReviewLink } from '@/features/study/components/ReviewLink'
+import { MOVE_KEYS, stepIndex, typing, WHEEL_STEP, type StepDirection } from '@/features/study/keys'
 import { evalDelta, formatDelta, formatEval } from '@/features/training/evaluation'
 import { moveSquares } from '@/features/training/moves'
 import { formatClock, formatMoveTime, formatNumber, formatSigned } from '@/lib/format'
@@ -36,19 +37,8 @@ const PREVIEW_SIZE = 240
 const PREVIEW_DETAILS = 176
 /** The preview's whole width: details, gap, board, padding and border */
 const PREVIEW_WIDTH = PREVIEW_DETAILS + 12 + PREVIEW_SIZE + 16 + 2
-/** The wheel's travel for one move, as on the review page's board */
-const WHEEL_STEP = 100
 /** How far the mouse goes, after a step by the wheel or a key, before it takes the move back (px) */
 const POINTER_SLACK = 24
-/** Keys that move through the game, as on the review page */
-const KEYS: Record<string, 'back' | 'forward' | 'start' | 'end'> = {
-  ArrowLeft: 'back',
-  ArrowRight: 'forward',
-  ArrowUp: 'start',
-  Home: 'start',
-  ArrowDown: 'end',
-  End: 'end',
-}
 
 /** What the chart says about the move leading to position `index` (index ≥ 1). */
 function moveInfo(game: ReviewedGame, index: number) {
@@ -157,20 +147,9 @@ export function EvalChart({
   useEffect(() => {
     moves.current = { pinned, hovered }
   })
-  const step = (direction: 'back' | 'forward' | 'start' | 'end') => {
-    const last = count - 1
+  const step = (direction: StepDirection) => {
     const current = moves.current
-    const from = current.pinned ?? current.hovered
-    const next =
-      direction === 'start'
-        ? 1
-        : direction === 'end'
-          ? last
-          : from === undefined
-            ? direction === 'forward'
-              ? 1
-              : last
-            : Math.min(Math.max(from + (direction === 'forward' ? 1 : -1), 1), last)
+    const next = stepIndex(current.pinned ?? current.hovered, direction, 1, count - 1)
     steppedAt.current = pointerX.current
     if (current.pinned !== undefined) {
       moves.current = { ...current, pinned: next }
@@ -208,11 +187,10 @@ export function EvalChart({
   useEffect(() => {
     if (!stepping) return
     const onKey = (event: KeyboardEvent) => {
-      const direction = KEYS[event.key]
+      const direction = MOVE_KEYS[event.key]
       if (!direction || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (!over.current && moves.current.pinned === undefined) return
-      const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (typing(event)) return
       event.preventDefault()
       stepRef.current(direction)
     }

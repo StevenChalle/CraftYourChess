@@ -7,13 +7,11 @@ import { Board } from '@/components/board/Board'
 import { toCp, winChance, type WhiteScore } from '@/features/review/errors'
 import { boardMoveToUci, isCheck, legalDests, moveSquares } from '@/features/training/moves'
 import { cn } from '@/lib/utils'
+import { WHEEL_STEP } from '../keys'
 import type { StudyNode } from '../tree'
 
 /** The evaluation bar's width with its gap to the board (w-4, gap-1), in pixels */
 export const EVAL_BAR = 20
-
-/** Wheel distance for one move: a mouse notch (100 in Chrome), or many small trackpad steps */
-const WHEEL_STEP = 100
 
 /**
  * The position on screen, as large as the training's board, with the evaluation bar beside it.

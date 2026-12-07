@@ -1,13 +1,14 @@
 import type { Key } from '@lichess-org/chessground/types'
 import type { Color } from 'chessops'
 import { Cpu } from 'lucide-react'
-import { useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Board } from '@/components/board/Board'
 import { BLACK_CHIP, WHITE_CHIP } from '@/components/evalChip'
 import { moveSquares } from '@/features/training/moves'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
+import { MOVE_KEYS, stepIndex, typing, WHEEL_STEP, type StepDirection } from '../keys'
 import { formatScore, LIVE_LINES, type ShownLine } from '../liveEngine'
 import type { StudyNode } from '../tree'
 import type { WhiteScore } from '@/features/review/errors'
@@ -16,7 +17,9 @@ import type { WhiteScore } from '@/features/review/errors'
  * The live engine: on or off (off, no evaluation at all), the position's evaluation and depth, then its best lines. A click
  * on a move of a line plays the line up to it; the lines hold still while the mouse is over them,
  * so that a deeper search does not move the move about to be clicked. A move under the mouse shows
- * the position it leads to on a small board, below its line.
+ * the position it leads to on a small board, below its line. Over a line, the wheel and the arrow
+ * keys go through its moves on that board (the game's board stays put), the move shown lit in the
+ * line, which scrolls to it; a click on the line then plays it up to that move.
  */
 export function EnginePanel({
   on,
@@ -50,13 +53,98 @@ export function EnginePanel({
   const shown = held?.fen === node.fen ? held.lines : lines
   const [preview, setPreview] = useState<Preview>()
   const listRef = useRef<HTMLOListElement>(null)
-  const showPreview = (event: PointerEvent<HTMLButtonElement>, fen: string, uci: string) => {
-    // A mouse only: on a touch screen, the tap plays the move.
-    if (event.pointerType !== 'mouse' || !listRef.current) return
-    const list = listRef.current.getBoundingClientRect()
-    const move = event.currentTarget.getBoundingClientRect()
-    const left = Math.max(0, Math.min(move.left - list.left, list.width - PREVIEW_SIZE))
-    setPreview({ fen, uci, top: move.bottom - list.top + 4, left })
+  /** The line under the mouse, whose moves the wheel and the arrows go through */
+  const overLine = useRef<number | undefined>(undefined)
+  /** The preview as of the last step, ahead of the render: quick wheel notches each count */
+  const previewRef = useRef(preview)
+  useEffect(() => {
+    previewRef.current = preview
+  })
+
+  /** The preview of a line's move, under its line, below the move when it can */
+  const showPreview = (line: number, at: number) => {
+    const move = shown[line]?.moves[at]
+    const list = listRef.current
+    const button = list?.querySelector<HTMLElement>(`[data-move="${line}-${at}"]`)
+    const row = button?.closest('li')
+    if (!move || !list || !button || !row) return
+    // A move cut off at the end of its line: the line scrolls to it.
+    const moves = button.parentElement?.parentElement
+    if (moves) {
+      const box = moves.getBoundingClientRect()
+      const at = button.getBoundingClientRect()
+      if (at.right > box.right) moves.scrollLeft += at.right - box.right + 4
+      else if (at.left < box.left) moves.scrollLeft -= box.left - at.left + 4
+    }
+    const frame = list.getBoundingClientRect()
+    const left = button.getBoundingClientRect().left - frame.left
+    const next = {
+      fen: move.fen,
+      uci: move.uci,
+      top: row.getBoundingClientRect().bottom - frame.top + 4,
+      left: Math.max(0, Math.min(left, frame.width - PREVIEW_SIZE)),
+      line,
+      at,
+    }
+    previewRef.current = next
+    setPreview(next)
+  }
+  const hidePreview = () => {
+    previewRef.current = undefined
+    setPreview(undefined)
+  }
+  /** One move further or back along the line under the mouse, or to its first or last move */
+  const step = (direction: StepDirection): boolean => {
+    const line = overLine.current
+    const count = line === undefined ? 0 : (shown[line]?.moves.length ?? 0)
+    if (line === undefined || count === 0) return false
+    const current = previewRef.current
+    const from = current?.line === line ? current.at : undefined
+    showPreview(line, stepIndex(from, direction, 0, count - 1))
+    return true
+  }
+  const stepRef = useRef(step)
+  useEffect(() => {
+    stepRef.current = step
+  })
+
+  // The wheel over the lines goes through the moves of the line under the mouse, not the page (a
+  // listener that may prevent scrolling).
+  const lists = on && !failed && !node.over
+  useEffect(() => {
+    const element = listRef.current
+    if (!element || !lists) return
+    let pending = 0
+    const onWheel = (event: WheelEvent) => {
+      if (overLine.current === undefined) return
+      event.preventDefault()
+      pending += event.deltaY
+      while (Math.abs(pending) >= WHEEL_STEP) {
+        stepRef.current(pending > 0 ? 'forward' : 'back')
+        pending -= Math.sign(pending) * WHEEL_STEP
+      }
+    }
+    element.addEventListener('wheel', onWheel, { passive: false })
+    return () => element.removeEventListener('wheel', onWheel)
+  }, [lists])
+
+  // The arrows (and Home / End) over a line go through its moves, before the page's own keys
+  // (which go through the game's): a listener that comes first and stops them.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const direction = MOVE_KEYS[event.key]
+      if (!direction || event.altKey || event.ctrlKey || event.metaKey || typing(event)) return
+      if (!stepRef.current(direction)) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    window.addEventListener('keydown', onKey, { capture: true })
+    return () => window.removeEventListener('keydown', onKey, { capture: true })
+  }, [])
+
+  const play = (line: ShownLine, at: number) => {
+    hidePreview()
+    onPlay(line.moves.slice(0, at + 1).map((item) => item.uci))
   }
   return (
     <div className="space-y-2">
@@ -86,7 +174,12 @@ export function EnginePanel({
               onMouseEnter={() => lines.length > 0 && setHeld({ fen: node.fen, lines })}
               onMouseLeave={() => {
                 setHeld(undefined)
-                setPreview(undefined)
+                hidePreview()
+                overLine.current = undefined
+                // The lines scrolled to a move come back to their start.
+                for (const moves of listRef.current?.querySelectorAll('[data-moves]') ?? []) {
+                  moves.scrollLeft = 0
+                }
               }}
             >
               {Array.from({ length: LIVE_LINES }, (_, index) => {
@@ -94,6 +187,15 @@ export function EnginePanel({
                 return (
                   <li
                     key={index}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType === 'mouse') overLine.current = index
+                    }}
+                    // After the wheel or the arrows, a click on the line plays it up to the move
+                    // shown; a click on a move plays up to that one.
+                    onClick={(event) => {
+                      if ((event.target as Element).closest('button')) return
+                      if (line && preview?.line === index) play(line, preview.at)
+                    }}
                     className="flex h-6 items-center gap-1.5 overflow-hidden rounded-sm border border-border-strong/40 bg-raised px-1.5"
                   >
                     {line ? (
@@ -106,7 +208,11 @@ export function EnginePanel({
                         >
                           {formatScore(line.score)}
                         </span>
-                        <span className="min-w-0 truncate text-xs" title={lineText(node, line)}>
+                        <span
+                          data-moves
+                          className="min-w-0 truncate text-xs"
+                          title={lineText(node, line)}
+                        >
                           {line.moves.map((move, at) => {
                             const label = moveLabel(node, at)
                             return (
@@ -116,13 +222,18 @@ export function EnginePanel({
                                 )}
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setPreview(undefined)
-                                    onPlay(line.moves.slice(0, at + 1).map((item) => item.uci))
-                                  }}
-                                  onPointerEnter={(event) => showPreview(event, move.fen, move.uci)}
-                                  onPointerLeave={() => setPreview(undefined)}
-                                  className="rounded-sm px-px text-text-strong hover:bg-primary hover:text-primary-foreground"
+                                  data-move={`${index}-${at}`}
+                                  onClick={() => play(line, at)}
+                                  // A mouse only: on a touch screen, the tap plays the move.
+                                  onPointerEnter={(event) =>
+                                    event.pointerType === 'mouse' && showPreview(index, at)
+                                  }
+                                  className={cn(
+                                    'rounded-sm px-px text-text-strong',
+                                    preview?.line === index &&
+                                      preview.at === at &&
+                                      'bg-primary text-primary-foreground',
+                                  )}
                                 >
                                   {move.san}
                                 </button>{' '}
@@ -234,7 +345,15 @@ export function EngineSwitch({ on, onToggle }: { on: boolean; onToggle: (on: boo
 /** The preview's width, in pixels */
 const PREVIEW_SIZE = 200
 
-type Preview = { fen: string; uci: string; top: number; left: number }
+type Preview = {
+  fen: string
+  uci: string
+  top: number
+  left: number
+  /** Which line's move, and which move in it */
+  line: number
+  at: number
+}
 
 /** The position after a line's move, over what follows the lines; it cannot be played on. */
 function PreviewBoard({ preview, orientation }: { preview: Preview; orientation: Color }) {
