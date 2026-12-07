@@ -75,7 +75,8 @@ function moveInfo(game: ReviewedGame, index: number) {
  * sinks in dark, on a winning-chances scale (a +8 does not crush the rest). The player's errors are
  * red points, the opponent's hollow rings; phases are thin vertical lines. Hovering anywhere shows
  * the nearest move (its evaluation, the change for whoever played it, the board after it);
- * clicking freezes it, with a button to the game's review page. Over the chart, or with a move
+ * clicking freezes it (the move shown, after a step by the wheel or a key), with a button to the
+ * game's review page from that move. Over the chart, or with a move
  * frozen, the wheel and the arrow keys go through the moves, as on the review page. On a phone, a tap freezes the nearest move and the
  * details show under the chart; a finger can slide along it.
  */
@@ -268,9 +269,12 @@ export function EvalChart({
               }}
               onClick={(event) => {
                 if ((event.nativeEvent as globalThis.PointerEvent).pointerType !== 'mouse') return
-                const index = nearest(event as unknown as PointerEvent<SVGSVGElement>)
-                if (onSelect) onSelect(index)
-                else setPinned((current) => (current === index ? undefined : index))
+                const pointed = nearest(event as unknown as PointerEvent<SVGSVGElement>)
+                if (onSelect) return onSelect(pointed)
+                // After a step by the wheel or a key, the move shown, not the one under the mouse.
+                const index =
+                  steppedAt.current !== undefined ? (pinned ?? hovered ?? pointed) : pointed
+                setPinned((current) => (current === index ? undefined : index))
               }}
             >
               {width > 0 && (
